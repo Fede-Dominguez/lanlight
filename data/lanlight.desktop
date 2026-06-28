@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=LAN Light
+Comment=Control your LAN-connected RGB lights (Govee and more)
+Exec=@EXEC@
+Icon=preferences-desktop-display
+Terminal=false
+Categories=Utility;
+Keywords=govee;rgb;led;ambilight;lights;lan;
