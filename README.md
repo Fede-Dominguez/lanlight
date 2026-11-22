@@ -97,7 +97,11 @@ bind  = $mainMod, F5, exec, lanlight-gui
 | `zones_left/top/right` | number of color zones per edge |
 | `reverse` | flip the gradient if it comes out mirrored |
 | `smooth` | 0..1, higher = more reactive |
-| `sat_boost` | saturation multiplier |
+| `color_mode` | `dominant` (biggest hue group per zone) or `mean` (linear-light average) |
+| `saturation` | saturation around each color's brightness, 1.0 = as on screen (default 1.15) |
+| `edge_depth` | how far into the screen each edge zone reaches (default 0.15) |
+| `white_balance` | per-channel LED gain `[r, g, b]`; tune with `lanlight-sync test 255 255 255` |
+| `led_gamma` | >1 deepens mid-tones on the strip (default 1.0) |
 | `fps` | capture frame rate |
 
 > **Tip:** the device usually gets a DHCP address. Reserve it in your router, or just re-run `lanlight scan` if it ever changes.

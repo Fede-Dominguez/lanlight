@@ -97,7 +97,11 @@ bind  = $mainMod, F5, exec, lanlight-gui
 | `zones_left/top/right` | cantidad de zonas de color por borde |
 | `reverse` | invertir el gradiente si sale espejado |
 | `smooth` | 0..1, más alto = más reactivo |
-| `sat_boost` | multiplicador de saturación |
+| `color_mode` | `dominant` (el grupo de tono más grande por zona) o `mean` (promedio en luz lineal) |
+| `saturation` | saturación alrededor del brillo de cada color, 1.0 = como en pantalla (default 1.15) |
+| `edge_depth` | cuánto se mete cada zona del borde hacia el centro (default 0.15) |
+| `white_balance` | ganancia por canal del LED `[r, g, b]`; calibrar con `lanlight-sync test 255 255 255` |
+| `led_gamma` | >1 profundiza los tonos medios en la tira (default 1.0) |
 | `fps` | frame rate de captura |
 
 > **Tip:** el dispositivo suele tomar una IP por DHCP. Reservala en tu router, o volvé a correr `lanlight scan` si cambia.
