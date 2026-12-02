@@ -6,13 +6,28 @@ Control **LAN** local de luces RGB — sin nube, sin API key de cuenta, sin ida 
 
 Construido sobre una **capa de drivers enchufable**: el protocolo de cada marca vive detrás de una única interfaz, así el CLI / GUI / ambilight quedan agnósticos de marca. **Govee es la primera marca soportada** — sumar más es cuestión de escribir un driver (ver [Roadmap](#-roadmap--agregar-una-marca)).
 
-> ⚠️ **Solo Linux.** La GUI necesita GTK4 y el ambilight necesita un compositor **Wayland wlroots** (Hyprland, Sway…). El control básico (CLI/GUI prender/apagar/color/brillo) corre en cualquier Linux con GTK4.
+> 🐧 **Linux:** GUI GTK4 y ambilight para compositores **Wayland wlroots** (Hyprland, Sway…).
+> 🪟 **Windows 10/11:** app lista para usar (panel + ícono en la bandeja + ambilight) — ver [Windows](#-windows).
 
 ## ✨ Funcionalidades
 
 - **CLI** (`lanlight`): on/off, brillo (absoluto y relativo `+/-`), color (RGB o hex), temperatura de blanco, estado, descubrimiento de dispositivos.
 - **GUI GTK4** (`lanlight-gui`): power, slider de brillo en vivo, selector de color libre con presets, slider de temperatura, y un switch de modo entre *Ambilight*, *Color fijo* y *Blanco*.
 - **Ambilight** (`lanlight-sync`): sincronización con la pantalla de bajo overhead; captura con `wf-recorder` y empuja colores por zona alrededor de la tira.
+
+## 🪟 Windows
+
+Bajá del [**último release**](https://github.com/Fede-Dominguez/lanlight/releases/latest) el **`LANLight-Setup-<versión>.exe`** (instalador: menú Inicio, desinstalador, opción de iniciar con Windows — no pide administrador) o el portable **`LANLight-<versión>-portable.zip`** (descomprimir y abrir `LANLight.exe`). El exe no está firmado, así que SmartScreen puede preguntar: *Más información → Ejecutar de todas formas*.
+
+1. Activá **LAN Control** de la luz en la app Govee Home, y cerrá la app de escritorio de Govee si está abierta (las dos quieren el puerto UDP 4002).
+2. La primera vez, permití LAN Light en el firewall para redes **privadas**: sin eso no encuentra la luz.
+3. Elegí **Ambilight** y la pantalla. Cerrar la ventana la manda a la bandeja y el ambilight sigue; *Quit* en el menú de la bandeja la cierra. Con *Start with Windows* + *Turn the ambilight on at launch* queda todo automático.
+
+**Impacto al jugar.** El helper de captura (`lanlight-capture.exe`) usa DXGI Desktop Duplication: pide solo `capture_fps` (12) cuadros por segundo, los achica **en la GPU** (mipmaps) así se leen ~50–130 KB por cuadro en vez de la imagen completa de 8–33 MB, y su trabajo de GPU corre con prioridad por debajo de la normal para que el juego siempre gane. Anda con juegos en ventana sin bordes y, en Windows 10/11, con la mayoría en pantalla completa; si alguno queda negro, pasalo a sin bordes. Sin el helper usa GDI (más lento, lectura por CPU).
+
+Config: `%APPDATA%\lanlight\config.json` · log: `%LOCALAPPDATA%\lanlight\lanlight-sync.log` · CLI: `lanlight.exe` (los mismos comandos que `lanlight`; `lanlight.exe sync start|test|monitors` para el ambilight).
+
+**Compilarlo vos:** en Windows con Python 3.11+ corré `packaging\windows\build-windows.bat`; o pusheá a GitHub y el workflow [`Windows build`](.github/workflows/windows.yml) arma el instalador + zip (y publica un release para los tags `vX.Y.Z`). El helper solo se compila cruzado desde Linux: `pip install ziglang && python packaging/windows/build.py --helper-only`.
 
 ## 🔌 Dispositivos soportados
 
@@ -93,7 +108,9 @@ bind  = $mainMod, F5, exec, lanlight-gui
 |-------|-------------|
 | `brand` | qué driver usar (default `govee`) |
 | `ip` | IP del dispositivo (auto-descubierta si es null) |
-| `monitor` | salida a capturar para el ambilight |
+| `monitor` | salida a capturar para el ambilight (Windows: `primary`, un índice o `DISPLAY2`) |
+| `capture_fps` | capturas por segundo (default 12; menos = menos impacto en juegos) |
+| `ambilight_on_start` | panel (Windows): prender el ambilight al abrir |
 | `zones_left/top/right` | cantidad de zonas de color por borde |
 | `reverse` | invertir el gradiente si sale espejado |
 | `smooth` | 0..1, más alto = más reactivo |
@@ -118,7 +135,14 @@ lanlight/
 ├── config.py       # config + descubrimiento vía driver
 ├── ambilight.py    # captura + zonas (transmite vía el driver)
 ├── cli.py          # `lanlight`
-└── gui.py          # `lanlight-gui` (GTK4)
+├── gui.py          # `lanlight-gui` (GTK4, Linux)
+├── gui_tk.py       # `lanlight-gui` (CustomTkinter + bandeja, Windows)
+├── winplat.py      # Windows: monitores, DPI, iniciar con Windows
+└── icon.py         # ícono de la app, dibujado en código
+capture/
+├── lanlight-capture.c      # helper Wayland (ext-image-copy-capture)
+└── lanlight-capture-win.c  # helper Windows (duplicación DXGI + reducción en GPU)
+packaging/windows/          # build PyInstaller → LANLight-windows.zip
 ```
 
 El CLI/GUI/ambilight solo llaman a `core` y al status normalizado del driver — nunca tocan el protocolo de una marca directamente.

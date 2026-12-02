@@ -1,0 +1,87 @@
+name: Windows build
+
+# Every push to main builds the Windows app (downloadable from the run's
+# artifacts). Pushing a tag vX.Y.Z also publishes a GitHub Release with the
+# installer and the portable zip.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # publish releases on tags
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build dependencies
+        run: python -m pip install pyinstaller customtkinter pystray Pillow ziglang
+
+      - name: Read version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = python -c "import lanlight; print(lanlight.__version__)"
+          "version=$v" >> $env:GITHUB_OUTPUT
+          if ($env:GITHUB_REF -like 'refs/tags/v*' -and $env:GITHUB_REF_NAME -ne "v$v") {
+            throw "tag $env:GITHUB_REF_NAME doesn't match lanlight.__version__ ($v)"
+          }
+
+      - name: Build app
+        run: python packaging/windows/build.py
+
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          dist\LANLight\lanlight.exe | Out-Host
+          dist\LANLight\lanlight.exe sync monitors
+          if ($LASTEXITCODE -ne 0) { throw "sync monitors failed" }
+          build\windows\lanlight-capture.exe --list
+          if ($LASTEXITCODE -ne 0) { throw "capture helper failed" }
+          $global:LASTEXITCODE = 0
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Host }
+          }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" packaging\windows\installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "iscc failed" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LANLight-${{ steps.ver.outputs.version }}-windows
+          path: |
+            dist/LANLight-Setup-*.exe
+            dist/LANLight-*-portable.zip
+
+      - name: Release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          (Get-Content -Raw -Encoding utf8 packaging\windows\release-notes.md) -replace '<ver>', '${{ steps.ver.outputs.version }}' |
+            Set-Content -Encoding utf8 dist\release-notes.md
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: LAN Light ${{ steps.ver.outputs.version }}
+          body_path: dist/release-notes.md
+          files: |
+            dist/LANLight-Setup-${{ steps.ver.outputs.version }}.exe
+            dist/LANLight-${{ steps.ver.outputs.version }}-portable.zip

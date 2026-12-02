@@ -1,21 +1,35 @@
 """User configuration and device discovery.
 
-Config lives at ~/.config/lanlight/config.json. On first use, if no IP is
-set, the device is auto-discovered (using the configured brand's driver) and
-the result is cached.
+Config lives at ~/.config/lanlight/config.json (%APPDATA%\\lanlight\\config.json
+on Windows). On first use, if no IP is set, the device is auto-discovered
+(using the configured brand's driver) and the result is cached.
 """
 import json
 import os
+import sys
 
 from .drivers import get_driver
 
-CONFIG_DIR = os.path.expanduser("~/.config/lanlight")
+IS_WINDOWS = sys.platform == "win32"
+
+if IS_WINDOWS:
+    CONFIG_DIR = os.path.join(
+        os.environ.get("APPDATA") or os.path.expanduser("~"), "lanlight")
+    #: logs / pidfile
+    CACHE_DIR = os.path.join(
+        os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "lanlight")
+else:
+    CONFIG_DIR = os.path.expanduser("~/.config/lanlight")
+    CACHE_DIR = os.path.expanduser("~/.cache")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 
 DEFAULTS = {
     "brand": "govee",      # which driver to use (see lanlight.drivers)
     "ip": None,            # auto-discovered if null
-    "monitor": "DP-1",     # output to capture for the ambilight
+    # output to capture for the ambilight. Linux: the Wayland output name.
+    # Windows: "primary", an index (see `lanlight-sync monitors`) or a display
+    # name such as "DISPLAY2"
+    "monitor": "primary" if IS_WINDOWS else "DP-1",
     "zones_left": 3,
     "zones_top": 4,
     "zones_right": 3,
@@ -44,10 +58,13 @@ DEFAULTS = {
     # ambilight, lower if a game still stutters.
     "capture_fps": 12,
     # "auto" uses the lanlight-capture helper when it is built (by far the
-    # cheapest) and falls back to grim. Force one with "native", "grim" or
-    # "wf-recorder" (legacy).
+    # cheapest) and falls back to grim (Linux) / gdi (Windows). Force one with
+    # "native", "grim", "wf-recorder" (legacy, Linux) or "gdi" (Windows).
     "capture_backend": "auto",
     "fps": 30,             # wf-recorder backend only: its output framerate
+    # GUI only: turn the ambilight on as soon as the panel starts (handy with
+    # "start with Windows")
+    "ambilight_on_start": False,
 }
 
 

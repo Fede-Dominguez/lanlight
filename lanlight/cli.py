@@ -11,11 +11,25 @@ Usage:
   lanlight temp <2000-9000>         warm/cool white in Kelvin
   lanlight status
   lanlight scan                     discover devices and cache the IP
-  lanlight gui                      open the GTK control panel
+  lanlight gui                      open the control panel
+                                    (GTK on Linux, CustomTkinter on Windows)
 """
 import sys
 
 from . import config, core
+
+
+def gui_main(argv=None):
+    """Open the panel: GTK where available (Linux), CustomTkinter otherwise."""
+    if not config.IS_WINDOWS:
+        try:
+            from . import gui
+        except (ImportError, ValueError):
+            pass
+        else:
+            return gui.main()
+    from . import gui_tk
+    return gui_tk.main(argv)
 
 
 def main(argv=None):
@@ -39,8 +53,7 @@ def main(argv=None):
         return 0
 
     if cmd == "gui":
-        from . import gui
-        return gui.main()
+        return gui_main(args[1:])
 
     ip = config.resolve_ip()
 

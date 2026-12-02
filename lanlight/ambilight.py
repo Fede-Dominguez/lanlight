@@ -20,8 +20,12 @@ Usage:
   lanlight-sync test <r> <g> <b> [seconds]
       stream one color through the LED white balance / gamma (default 20s),
       e.g. `test 255 255 255` next to a white screen to tune white_balance
+  lanlight-sync monitors          list capturable monitors (Windows)
 
-Diagnostic log: ~/.cache/lanlight-sync.log
+On Windows there is no background daemon: `start` runs in the foreground
+(Ctrl+C stops it). The control panel runs the ambilight in-process instead.
+
+Diagnostic log: ~/.cache/lanlight-sync.log (%LOCALAPPDATA%\\lanlight on Windows)
 """
 import os
 import signal
@@ -33,8 +37,9 @@ import time
 from . import config
 from .drivers import get_driver
 
-PIDFILE = os.path.expanduser("~/.cache/lanlight-sync.pid")
-LOGFILE = os.path.expanduser("~/.cache/lanlight-sync.log")
+IS_WINDOWS = config.IS_WINDOWS
+PIDFILE = os.path.join(config.CACHE_DIR, "lanlight-sync.pid")
+LOGFILE = os.path.join(config.CACHE_DIR, "lanlight-sync.log")
 #: the strip reverts to static mode if the color stream drops below ~20/s
 SEND_HZ = 22
 #: sample points per axis inside each zone (8x8 = 64 pixels sampled per zone)
@@ -46,8 +51,12 @@ WF_W, WF_H = 48, 27
 
 
 def log(msg):
-    with open(LOGFILE, "a") as f:
-        f.write(f"{time.strftime('%H:%M:%S')} [{os.getpid()}] {msg}\n")
+    try:
+        os.makedirs(config.CACHE_DIR, exist_ok=True)
+        with open(LOGFILE, "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%H:%M:%S')} [{os.getpid()}] {msg}\n")
+    except OSError:
+        pass
 
 
 # ---- color pipeline -------------------------------------------------------
@@ -258,16 +267,29 @@ class Grabber(threading.Thread):
             log("grabber CRASH:\n" + traceback.format_exc())
 
 
+HELPER_NAME = "lanlight-capture.exe" if IS_WINDOWS else "lanlight-capture"
+#: keeps helper processes from flashing a console window on Windows
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 def find_capture_helper():
     """Locate the lanlight-capture binary, if it was built."""
     from shutil import which
-    found = which("lanlight-capture")
+    candidates = []
+    if getattr(sys, "frozen", False):
+        # packaged with PyInstaller: shipped next to the exe / in its bundle
+        candidates += [getattr(sys, "_MEIPASS", ""), os.path.dirname(sys.executable)]
+    found = which(HELPER_NAME)
     if found:
         return found
     # running from a source checkout with capture/build.sh already run
-    local = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                         "capture", "lanlight-capture")
-    return local if os.access(local, os.X_OK) else None
+    candidates.append(os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "capture"))
+    for d in candidates:
+        path = os.path.join(d, HELPER_NAME)
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
 
 
 class NativeGrabber(Grabber):
@@ -287,7 +309,8 @@ class NativeGrabber(Grabber):
             [self.helper, "--output", self.monitor,
              "--fps", str(self.cfg["capture_fps"]),
              "--width", str(NATIVE_W), "--height", str(NATIVE_H)],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, bufsize=0, creationflags=_NO_WINDOW)
         self._proc = proc
         framesize = NATIVE_W * NATIVE_H * 3
         buf = b""
@@ -381,9 +404,103 @@ class WfRecorderGrabber(Grabber):
             rec.terminate()
 
 
+class GdiGrabber(Grabber):
+    """Windows fallback when lanlight-capture.exe is missing: GDI StretchBlt.
+
+    Lets GDI scale the monitor straight down to NATIVE_W x NATIVE_H, so Python
+    only ever sees ~9 KB per frame, but GDI still has to read the whole screen
+    back from the compositor on the CPU (several ms at 1440p) and it shows
+    black for exclusive-fullscreen games. The native helper avoids both.
+    """
+
+    def capture_loop(self):
+        import ctypes
+        from ctypes import wintypes
+
+        from . import winplat
+
+        winplat.make_dpi_aware()
+        mon = winplat.find_monitor(self.monitor)
+        if mon is None:
+            log(f"gdi: monitor '{self.monitor}' not found")
+            return
+        left, top, w, h = mon["rect"]
+        W, H = NATIVE_W, NATIVE_H
+        user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
+        HANDLE = ctypes.c_void_p
+        user32.GetDC.restype = HANDLE
+        user32.GetDC.argtypes = [HANDLE]
+        user32.ReleaseDC.argtypes = [HANDLE, HANDLE]
+        gdi32.CreateCompatibleDC.restype = HANDLE
+        gdi32.CreateCompatibleDC.argtypes = [HANDLE]
+        gdi32.CreateDIBSection.restype = HANDLE
+        gdi32.CreateDIBSection.argtypes = [HANDLE, ctypes.c_void_p, wintypes.UINT,
+                                           ctypes.POINTER(ctypes.c_void_p),
+                                           HANDLE, wintypes.DWORD]
+        gdi32.SelectObject.restype = HANDLE
+        gdi32.SelectObject.argtypes = [HANDLE, HANDLE]
+        gdi32.SetStretchBltMode.argtypes = [HANDLE, ctypes.c_int]
+        gdi32.SetBrushOrgEx.argtypes = [HANDLE, ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+        gdi32.StretchBlt.argtypes = [HANDLE, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                     ctypes.c_int, HANDLE, ctypes.c_int, ctypes.c_int,
+                                     ctypes.c_int, ctypes.c_int, wintypes.DWORD]
+        gdi32.DeleteObject.argtypes = [HANDLE]
+        gdi32.DeleteDC.argtypes = [HANDLE]
+
+        class BITMAPINFOHEADER(ctypes.Structure):
+            _fields_ = [("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG),
+                        ("biHeight", wintypes.LONG), ("biPlanes", wintypes.WORD),
+                        ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                        ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", wintypes.LONG),
+                        ("biYPelsPerMeter", wintypes.LONG), ("biClrUsed", wintypes.DWORD),
+                        ("biClrImportant", wintypes.DWORD)]
+
+        bmi = BITMAPINFOHEADER()
+        bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bmi.biWidth, bmi.biHeight = W, -H        # negative: top-down rows
+        bmi.biPlanes, bmi.biBitCount = 1, 32      # BGRA, BI_RGB (0)
+        bits = ctypes.c_void_p()
+        screen = user32.GetDC(None)
+        mem = gdi32.CreateCompatibleDC(screen)
+        hbmp = gdi32.CreateDIBSection(mem, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
+        old = gdi32.SelectObject(mem, hbmp)
+        gdi32.SetStretchBltMode(mem, 4)           # HALFTONE: averages, no aliasing
+        gdi32.SetBrushOrgEx(mem, 0, 0, None)
+        log(f"gdi: capturing {mon['name']} at {left},{top} {w}x{h}")
+        interval = 1.0 / max(1, self.cfg["capture_fps"])
+        rgb = bytearray(W * H * 3)
+        try:
+            while not self._stop.is_set():
+                t0 = time.time()
+                if gdi32.StretchBlt(mem, 0, 0, W, H, screen, left, top, w, h,
+                                    0x00CC0020):  # SRCCOPY
+                    gdi32.GdiFlush()
+                    raw = ctypes.string_at(bits, W * H * 4)
+                    rgb[0::3] = raw[2::4]
+                    rgb[1::3] = raw[1::4]
+                    rgb[2::3] = raw[0::4]
+                    self.latest = self.colors.zone_colors(rgb, 0, W, H)
+                    self.frames += 1
+                self._stop.wait(max(0.0, interval - (time.time() - t0)))
+        finally:
+            gdi32.SelectObject(mem, old)
+            gdi32.DeleteObject(hbmp)
+            gdi32.DeleteDC(mem)
+            user32.ReleaseDC(None, screen)
+
+
 def make_grabber(monitor, cfg):
-    """Pick a capture backend. 'auto' prefers native, falls back to grim."""
+    """Pick a capture backend. 'auto' prefers native, falls back to grim/gdi."""
     backend = cfg.get("capture_backend", "auto")
+    if IS_WINDOWS:
+        helper = find_capture_helper() if backend != "gdi" else None
+        if helper:
+            return NativeGrabber(monitor, cfg, helper)
+        if backend not in ("gdi", "auto"):
+            log(f"capture_backend '{backend}' unavailable on Windows; using gdi")
+        elif backend == "auto":
+            log("lanlight-capture.exe not found (much lower overhead); using gdi")
+        return GdiGrabber(monitor, cfg)
     if backend == "wf-recorder":
         return WfRecorderGrabber(monitor, cfg)
     if backend == "grim":
@@ -403,58 +520,126 @@ def make_grabber(monitor, cfg):
     return GrimGrabber(monitor, cfg)
 
 
-def run(ip, monitor, cfg):
-    drv = get_driver(cfg.get("brand", "govee"))
-    if not drv.supports_ambilight:
-        log(f"driver '{drv.name}' does not support ambilight; aborting")
-        sys.exit(1)
-    backend = cfg.get("capture_backend", "auto")
-    log(f"start: monitor={monitor} ip={ip} brand={drv.name} backend={backend} "
-        f"capture_fps={cfg['capture_fps']} send_hz={SEND_HZ}")
+class Ambilight:
+    """The running sync: a capture thread plus a sender thread.
 
-    grabber = make_grabber(monitor, cfg)
+    Used by the Linux daemon (``run``) and in-process by the control panel on
+    Windows, where there is no fork(). ``stop()`` always takes the strip back
+    out of streaming mode.
+    """
+
+    def __init__(self, ip, monitor, cfg):
+        self.ip = ip
+        self.monitor = monitor
+        self.cfg = cfg
+        self.drv = get_driver(cfg.get("brand", "govee"))
+        if not self.drv.supports_ambilight:
+            raise RuntimeError(f"driver '{self.drv.name}' does not support ambilight")
+        self.grabber = None
+        self._thread = None
+        self._stop = threading.Event()
+        self._ended = False
+        self._lock = threading.Lock()
+
+    @property
+    def running(self):
+        return bool(self._thread and self._thread.is_alive())
+
+    def start(self):
+        cfg = self.cfg
+        log(f"start: monitor={self.monitor} ip={self.ip} brand={self.drv.name} "
+            f"backend={cfg.get('capture_backend', 'auto')} "
+            f"capture_fps={cfg['capture_fps']} send_hz={SEND_HZ}")
+        self.grabber = make_grabber(self.monitor, cfg)
+        self.grabber.start()
+        self.drv.ambilight_begin(self.ip)
+        log("ambilight activation sent")
+        self._thread = threading.Thread(target=self._send_loop, daemon=True,
+                                        name="ambilight-send")
+        self._thread.start()
+
+    def wait(self, timeout=None):
+        """Block until the sync stops on its own (e.g. capture died)."""
+        if self._thread:
+            self._thread.join(timeout)
+
+    def stop(self):
+        self._stop.set()
+        if self._thread and self._thread is not threading.current_thread():
+            self._thread.join(2)
+        self._end()
+
+    def _end(self):
+        with self._lock:
+            if self._ended:
+                return
+            self._ended = True
+        log("stop: ambilight off")
+        if self.grabber:
+            self.grabber.stop()
+        try:
+            self.drv.ambilight_end(self.ip)
+        except OSError as e:
+            log(f"ambilight_end failed: {e}")
+
+    def _send_loop(self):
+        cfg, drv, ip, grabber = self.cfg, self.drv, self.ip, self.grabber
+        nzones = cfg["zones_left"] + cfg["zones_top"] + cfg["zones_right"]
+        cur = [(128.0, 128.0, 128.0)] * nzones
+        interval = 1.0 / SEND_HZ
+        # `smooth` is defined per 1/30s of wall time, so its feel stays the
+        # same whatever the capture and send rates are
+        alpha = 1.0 - (1.0 - cfg["smooth"]) ** (interval * 30.0)
+        nsends = 0
+        last_stat = time.time()
+        try:
+            while not self._stop.is_set():
+                t0 = time.time()
+                if not grabber.is_alive():
+                    log("grabber thread died")
+                    return
+                target = grabber.latest
+                if target:
+                    cur = [tuple(c * (1 - alpha) + t * alpha for c, t in zip(cz, tz))
+                           for cz, tz in zip(cur, target)]
+                try:
+                    drv.ambilight_send(ip, [tuple(int(v) for v in z) for z in cur])
+                    nsends += 1
+                except OSError as e:
+                    log(f"send failed: {e}")
+                    self._stop.wait(0.5)
+                if t0 - last_stat >= 5.0:
+                    log(f"stats: frames={grabber.frames} sends={nsends}")
+                    grabber.frames = nsends = 0
+                    last_stat = t0
+                self._stop.wait(max(0.0, interval - (time.time() - t0)))
+        except Exception:
+            import traceback
+            log("sender CRASH:\n" + traceback.format_exc())
+        finally:
+            if not self._stop.is_set():
+                self._end()   # died on its own: leave the strip usable
+
+
+def run(ip, monitor, cfg):
+    """Run the sync in the foreground until a signal (or the capture dies)."""
+    try:
+        engine = Ambilight(ip, monitor, cfg)
+    except RuntimeError as e:
+        log(f"{e}; aborting")
+        sys.exit(1)
 
     def cleanup(*_):
-        log("stop: ambilight off and exit")
-        grabber.stop()
-        drv.ambilight_end(ip)
+        engine.stop()
         sys.exit(0)
 
     signal.signal(signal.SIGTERM, cleanup)
     signal.signal(signal.SIGINT, cleanup)
-
-    grabber.start()
-    drv.ambilight_begin(ip)
-    log("ambilight activation sent")
-
-    nzones = cfg["zones_left"] + cfg["zones_top"] + cfg["zones_right"]
-    cur = [(128.0, 128.0, 128.0)] * nzones
-    interval = 1.0 / SEND_HZ
-    # `smooth` is defined per 1/30s of wall time, so its feel stays the same
-    # whatever the capture and send rates are
-    alpha = 1.0 - (1.0 - cfg["smooth"]) ** (interval * 30.0)
-    nsends = 0
-    last_stat = time.time()
-    while True:
-        t0 = time.time()
-        if not grabber.is_alive():
-            log("grabber thread died")
-            cleanup()
-        target = grabber.latest
-        if target:
-            cur = [tuple(c * (1 - alpha) + t * alpha for c, t in zip(cz, tz))
-                   for cz, tz in zip(cur, target)]
-        try:
-            drv.ambilight_send(ip, [tuple(int(v) for v in z) for z in cur])
-            nsends += 1
-        except OSError as e:
-            log(f"send failed: {e}")
-            time.sleep(0.5)
-        if t0 - last_stat >= 5.0:
-            log(f"stats: frames={grabber.frames} sends={nsends}")
-            grabber.frames = nsends = 0
-            last_stat = t0
-        time.sleep(max(0.0, interval - (time.time() - t0)))
+    engine.start()
+    # join in slices so signals are handled promptly (matters on Windows)
+    while engine.running:
+        engine.wait(0.5)
+    cleanup()
 
 
 def notify(msg):
@@ -466,6 +651,8 @@ def notify(msg):
 
 
 def running_pid():
+    if IS_WINDOWS:
+        return None   # no daemon on Windows (see the module docstring)
     try:
         with open(PIDFILE) as f:
             pid = int(f.read().strip())
@@ -502,6 +689,11 @@ def stop():
 
 
 def start(ip, monitor, cfg):
+    if IS_WINDOWS:
+        print(f"ambilight running on {monitor} (Ctrl+C to stop); "
+              f"log: {LOGFILE}")
+        run(ip, monitor, cfg)
+        return
     if running_pid():
         print("lanlight-sync is already running")
         return
@@ -562,7 +754,19 @@ def main(argv=None):
     cfg = config.load_config()
     monitor = args[1] if len(args) > 1 and cmd != "test" else cfg["monitor"]
     if cmd == "stop":
+        if IS_WINDOWS:
+            print("on Windows, stop it from the panel or with Ctrl+C where it runs")
+            return 1
         stop()
+        return 0
+    if cmd == "monitors":
+        if not IS_WINDOWS:
+            print("use your compositor's output names, e.g. `hyprctl monitors`")
+            return 1
+        from . import winplat
+        for m in winplat.list_monitors():
+            print(f"{m['name']}  {m['rect'][2]}x{m['rect'][3]}"
+                  f"{'  (primary)' if m['primary'] else ''}")
         return 0
     if cmd == "test":
         try:

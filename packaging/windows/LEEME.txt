@@ -1,0 +1,31 @@
+LAN Light para Windows
+======================
+
+1. En la app Govee Home: dispositivo -> configuracion -> activar "LAN Control".
+2. Cerra la app de escritorio de Govee si la tenes abierta (usa el mismo
+   puerto UDP 4002 y se pisan).
+3. Abri LANLight.exe. La primera vez Windows pregunta por el firewall:
+   permiti el acceso en redes PRIVADAS (sin eso no encuentra la luz).
+4. Elegi "Ambilight" y la pantalla. Cerrar la ventana la manda a la bandeja
+   (al lado del reloj) y el ambilight sigue andando; "Quit" la cierra del todo.
+
+Impacto en juegos
+-----------------
+La captura usa lanlight-capture.exe (DXGI Desktop Duplication): pide solo
+12 cuadros por segundo, achica la imagen en la GPU y lee ~50 KB por cuadro,
+con prioridad de GPU por debajo del juego. Si igual notas perdida de FPS,
+baja "capture_fps" en la config (por ejemplo a 8).
+
+Funciona con juegos en ventana sin bordes y, en Windows 10/11, con la
+mayoria de los juegos en pantalla completa. Si en alguno queda negro o
+congelado, ponelo en "ventana sin bordes" (borderless).
+
+Config:   %APPDATA%\lanlight\config.json
+Log:      %LOCALAPPDATA%\lanlight\lanlight-sync.log
+
+Linea de comandos (lanlight.exe):
+  lanlight on | off | toggle | status | scan
+  lanlight brightness 80        lanlight color ff00aa       lanlight temp 4000
+  lanlight sync start           (ambilight en primer plano, Ctrl+C corta)
+  lanlight sync monitors        (lista pantallas)
+  lanlight sync test 255 255 255  (calibrar white_balance)

@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lanlight"
-version = "1.0.0"
-description = "Local LAN control panel (CLI + GTK4 GUI + ambilight) for RGB lights — Govee today, pluggable drivers for more brands"
+version = "1.1.0"
+description = "Local LAN control panel (CLI + GUI + ambilight, Linux & Windows) for RGB lights — Govee today, pluggable drivers for more brands"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 authors = [{ name = "Fede Dominguez" }]
-keywords = ["lan", "rgb", "ambilight", "govee", "gtk4", "hyprland", "wayland", "lights"]
+keywords = ["lan", "rgb", "ambilight", "govee", "gtk4", "hyprland", "wayland", "windows", "lights"]
 
 [project.urls]
 Homepage = "https://github.com/Fede-Dominguez/lanlight"
@@ -18,7 +18,11 @@ Homepage = "https://github.com/Fede-Dominguez/lanlight"
 [project.scripts]
 lanlight = "lanlight.cli:main"
 lanlight-sync = "lanlight.ambilight:main"
-lanlight-gui = "lanlight.gui:main"
+lanlight-gui = "lanlight.cli:gui_main"
+
+[project.optional-dependencies]
+# the CustomTkinter panel + tray icon (the Windows GUI; also runs on Linux)
+tk = ["customtkinter>=5.2", "pystray>=0.19", "Pillow>=9"]
 
 [tool.setuptools]
 packages = ["lanlight", "lanlight.drivers"]

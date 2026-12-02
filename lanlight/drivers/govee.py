@@ -26,6 +26,15 @@ def _parse(data: bytes):
         return None
 
 
+def _local_ipv4s():
+    """This machine's non-loopback IPv4 addresses (best effort)."""
+    try:
+        infos = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+    except OSError:
+        return []
+    return sorted({i[4][0] for i in infos if not i[4][0].startswith("127.")})
+
+
 class GoveeDriver(LightDriver):
     name = "govee"
     label = "Govee"
@@ -53,6 +62,15 @@ class GoveeDriver(LightDriver):
         s.settimeout(timeout)
         msg = json.dumps({"msg": {"cmd": "scan", "data": {"account_topic": "reserve"}}})
         s.sendto(msg.encode(), (MULTICAST_ADDR, MULTICAST_PORT))
+        # The default route may not be the LAN the light is on (common on
+        # Windows with VPN / Hyper-V / WSL adapters): ask on every interface.
+        for local in _local_ipv4s():
+            try:
+                s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF,
+                             socket.inet_aton(local))
+                s.sendto(msg.encode(), (MULTICAST_ADDR, MULTICAST_PORT))
+            except OSError:
+                pass
         found = []
         try:
             while True:

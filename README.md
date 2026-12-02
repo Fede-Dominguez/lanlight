@@ -6,13 +6,28 @@ Local **LAN** control for RGB lights — no cloud, no account API key, no intern
 
 Built around a **pluggable driver layer**: each brand's protocol lives behind a single interface, so the CLI / GUI / ambilight stay brand-agnostic. **Govee is the first supported brand** — adding more is a matter of writing one driver (see [Roadmap](#-roadmap--adding-a-brand)).
 
-> ⚠️ **Linux only.** The GUI needs GTK4 and the ambilight needs a **wlroots Wayland** compositor (Hyprland, Sway…). The plain control (CLI/GUI on-off/color/brightness) runs on any Linux with GTK4.
+> 🐧 **Linux:** the GTK4 GUI and an ambilight for **wlroots Wayland** compositors (Hyprland, Sway…).
+> 🪟 **Windows 10/11:** a ready-to-run app (panel + tray icon + ambilight) — see [Windows](#-windows).
 
 ## ✨ Features
 
 - **CLI** (`lanlight`): on/off, brightness (absolute and relative `+/-`), color (RGB or hex), white temperature, status, device discovery.
 - **GTK4 GUI** (`lanlight-gui`): power, live brightness slider, free color picker with presets, white-temperature slider, and a mode switch between *Ambilight*, *Fixed color* and *White*.
 - **Ambilight** (`lanlight-sync`): low-overhead screen sync; captures the screen with `wf-recorder` and pushes per-zone colors around the strip.
+
+## 🪟 Windows
+
+Download from the [**latest release**](https://github.com/Fede-Dominguez/lanlight/releases/latest) either **`LANLight-Setup-<version>.exe`** (installer: Start menu entry, uninstaller, optional start with Windows — no admin rights needed) or the portable **`LANLight-<version>-portable.zip`** (unzip anywhere, run `LANLight.exe`). The exe is unsigned, so SmartScreen may ask: *More info → Run anyway*.
+
+1. Enable **LAN Control** for the light in the Govee Home app, and close the Govee desktop app if it's open (both want UDP port 4002).
+2. On first launch, allow LAN Light through the firewall on **private** networks — discovery doesn't work without it.
+3. Pick **Ambilight** and a screen. Closing the window hides it to the tray and the sync keeps running; *Quit* in the tray menu exits. *Start with Windows* + *Turn the ambilight on at launch* make it fully hands-off.
+
+**Gaming overhead.** The capture helper (`lanlight-capture.exe`) uses DXGI Desktop Duplication: it grabs only `capture_fps` (12) frames a second, downscales them **on the GPU** (mipmaps) so only ~50–130 KB per frame is read back instead of the full 8–33 MB image, and runs its GPU work at below-normal priority so the game wins any contention. Works with borderless games and, on Windows 10/11, most fullscreen ones; if a game shows black, switch it to borderless. Without the helper it falls back to GDI (slower, CPU readback).
+
+Config: `%APPDATA%\lanlight\config.json` · log: `%LOCALAPPDATA%\lanlight\lanlight-sync.log` · CLI: `lanlight.exe` (same commands as `lanlight`; `lanlight.exe sync start|test|monitors` for the ambilight).
+
+**Building it yourself:** on Windows with Python 3.11+ run `packaging\windows\build-windows.bat`; or push to GitHub and the [`Windows build`](.github/workflows/windows.yml) workflow builds the installer + zip (and publishes a release for `vX.Y.Z` tags). The helper alone cross-compiles from Linux: `pip install ziglang && python packaging/windows/build.py --helper-only`.
 
 ## 🔌 Supported devices
 
@@ -93,7 +108,9 @@ bind  = $mainMod, F5, exec, lanlight-gui
 |-----|---------|
 | `brand` | which driver to use (default `govee`) |
 | `ip` | device IP (auto-discovered if null) |
-| `monitor` | output to capture for the ambilight |
+| `monitor` | output to capture for the ambilight (Windows: `primary`, an index or `DISPLAY2`) |
+| `capture_fps` | screen grabs per second (default 12; lower = less impact on games) |
+| `ambilight_on_start` | panel (Windows): turn the ambilight on at launch |
 | `zones_left/top/right` | number of color zones per edge |
 | `reverse` | flip the gradient if it comes out mirrored |
 | `smooth` | 0..1, higher = more reactive |
@@ -118,7 +135,14 @@ lanlight/
 ├── config.py       # config + driver-based discovery
 ├── ambilight.py    # screen capture + zones (streams via the driver)
 ├── cli.py          # `lanlight`
-└── gui.py          # `lanlight-gui` (GTK4)
+├── gui.py          # `lanlight-gui` (GTK4, Linux)
+├── gui_tk.py       # `lanlight-gui` (CustomTkinter + tray, Windows)
+├── winplat.py      # Windows: monitors, DPI, start with Windows
+└── icon.py         # app icon, drawn in code
+capture/
+├── lanlight-capture.c      # Wayland helper (ext-image-copy-capture)
+└── lanlight-capture-win.c  # Windows helper (DXGI duplication + GPU downscale)
+packaging/windows/          # PyInstaller build → LANLight-windows.zip
 ```
 
 The CLI/GUI/ambilight only ever call `core` and a driver's normalized status — they never touch a brand's wire protocol directly.

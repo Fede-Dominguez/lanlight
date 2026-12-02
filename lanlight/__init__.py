@@ -9,7 +9,9 @@ Modules:
   config     — load/save user config, driver-based device discovery
   ambilight  — screen-sync daemon (capture + zones, streams via the driver)
   cli        — command line entry point
-  gui        — GTK4 control panel
+  gui        — GTK4 control panel (Linux)
+  gui_tk     — CustomTkinter panel + tray (Windows)
+  winplat    — Windows helpers (monitors, DPI, autostart)
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
