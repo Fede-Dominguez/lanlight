@@ -50,6 +50,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "capture helper failed" }
           $global:LASTEXITCODE = 0
 
+      - name: Capture test (DXGI duplication)
+        run: python packaging/windows/capture_test.py build/windows/lanlight-capture.exe
+
       - name: Build installer
         shell: pwsh
         run: |

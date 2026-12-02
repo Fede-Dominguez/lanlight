@@ -1,4 +1,4 @@
-"""Build the Windows release: dist/LANLight/ and dist/LANLight-<ver>-portable.zip.
+r"""Build the Windows release: dist/LANLight/ and dist/LANLight-<ver>-portable.zip.
 
 The installer (dist/LANLight-Setup-<ver>.exe) is then made from dist/LANLight
 by Inno Setup: iscc /DAppVersion=<ver> packaging\windows\installer.iss
